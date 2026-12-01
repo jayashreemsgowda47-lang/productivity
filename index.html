@@ -1,0 +1,347 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My progress</title>
+<style>
+  body { background: #eef2f4; font-family: Arial; }
+  .card { background: white; max-width: 440px; margin: 20px auto; padding: 24px;
+          border-radius: 16px; box-shadow: 0 4px 16px #0002; }
+  button { background: #0e7c86; color: white; border: none; padding: 10px 16px;
+           border-radius: 8px; cursor: pointer; margin: 4px 4px 4px 0; }
+  input, textarea { display: block; width: 100%; box-sizing: border-box; margin: 8px 0; padding: 8px; }
+  [hidden] { display: none !important; }
+  img { max-width: 100%; border-radius: 8px; }
+  .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+  .cal button { margin: 0; padding: 8px 0; background: #dde6ea; color: black; }
+  .cal button.worked { background: #0e7c86; color: white; }
+  .bar { background: #0e7c86; height: 12px; border-radius: 6px; margin: 4px 0 10px; }
+  .days { display: flex; align-items: flex-end; gap: 2px; height: 90px; border-bottom: 1px solid #999; }
+  .days div { flex: 1; background: #0e7c86; }
+  body { margin: 0; }
+  header { background: #0e7c86; color: white; padding: 16px; text-align: center; }
+  header h1 { margin: 0 0 10px; }
+  nav a { display: inline-block; color: white; text-decoration: none; padding: 8px 12px; border-radius: 8px; }
+  nav a.active { background: white; color: #0e7c86; font-weight: bold; }
+  main { padding: 0 12px; }
+  .card { max-width: 760px; }
+</style>
+ 
+<header>
+  <h1>My 30-Day Progress</h1>
+  <nav>
+    <a href="#home">Home</a>
+    <a href="#folders">Folders</a>
+    <a href="#calendar-page">Calendar</a>
+    <a href="#reminders-page">Reminders</a>
+    <a href="#graphs">Graphs</a>
+  </nav>
+</header>
+<main>
+ 
+<section id="page-folders">
+<div class="card">
+  <h1>My folders</h1>
+  <button onclick="createFolder()">Create folder</button>
+  <div id="myFolders"></div>
+</div>
+ 
+<div class="card" id="inside" hidden>
+  <h2 id="folderName"></h2>
+  Date <input type="date" id="date">
+  Photo <input type="file" id="photo" accept="image/*">
+  <button onclick="openCamera()">📷 Open camera</button>
+  <video id="video" autoplay playsinline hidden style="width:100%"></video>
+  <button id="snap" onclick="takePhoto()" hidden>Take photo</button>
+  <img id="preview" hidden>
+  Comment <textarea id="comment" rows="3"></textarea>
+  <button onclick="saveEntry()">Save</button>
+  <div id="entries"></div>
+</div>
+ 
+</section>
+ 
+<section id="page-home">
+<div class="card">
+  <h2>Daily work update</h2>
+  <b id="todayTitle"></b>
+  <div id="todayWork"></div>
+</div>
+ 
+</section>
+ 
+<section id="page-calendar-page">
+<div class="card">
+  <h2>Calendar</h2>
+  <b id="monthName"></b>
+  <div class="cal" id="calendar"></div>
+  <div id="dayWork"></div>
+</div>
+ 
+</section>
+ 
+<section id="page-reminders-page">
+<div class="card">
+  <h2>Reminders</h2>
+  <input id="remText" placeholder="Remind me to...">
+  <input type="datetime-local" id="remTime">
+  <button onclick="addReminder()">Add reminder</button>
+  <div id="reminders"></div>
+</div>
+ 
+</section>
+ 
+<section id="page-graphs">
+<div class="card">
+  <h2>Work analysis</h2>
+  <h3>Entries in each folder</h3>
+  <div id="folderGraph"></div>
+  <h3>Last 30 days</h3>
+  <div class="days" id="dayGraph"></div>
+  <p id="summary"></p>
+</div>
+ 
+</section>
+</main>
+ 
+<script>
+  let myList = JSON.parse(localStorage.getItem("myList") || "[]");     // folder names
+  let entries = JSON.parse(localStorage.getItem("entries") || "[]");   // photos and comments
+  let openName = "";
+  let stream = null;   // live camera
+  let shot = null;     // photo taken with the camera
+ 
+  const get = id => document.getElementById(id);
+  const dayKey = d => [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, "0"),
+    String(d.getDate()).padStart(2, "0")
+  ].join("-");
+  function make(tag, text) { const e = document.createElement(tag); e.textContent = text; return e; }
+ 
+  // ----- FOLDERS -----
+  function showFolders() {
+    get("myFolders").innerHTML = "";
+    showAnalysis();
+    showToday();
+    myList.forEach(name => {
+      const count = entries.filter(e => e.folder === name).length;
+      const b = make("button", "📁 " + name + " (" + count + ")");
+      b.onclick = () => openFolder(name);
+      get("myFolders").append(b);
+    });
+  }
+ 
+  function createFolder() {
+    const name = (prompt("Folder name?") || "").trim();
+    if (!name || myList.includes(name)) return;
+    myList.push(name);
+    localStorage.setItem("myList", JSON.stringify(myList));
+    showFolders();
+  }
+ 
+  function openFolder(name) {
+    stopCamera();
+    clearShot();
+    openName = name;
+    get("inside").hidden = false;
+    get("folderName").textContent = "📂 " + name;
+    get("date").value = dayKey(new Date());
+    showEntries();
+  }
+ 
+  // ----- DATE-WISE LIST -----
+  function showEntries() {
+    get("entries").innerHTML = "";
+    const mine = entries.filter(e => e.folder === openName)
+                        .sort((a, b) => b.date.localeCompare(a.date));
+    let lastDate = "";
+    mine.forEach(e => {
+      if (e.date !== lastDate) {
+        get("entries").append(make("h3", e.date.split("-").reverse().join("-")));
+        lastDate = e.date;
+      }
+      if (e.photo) { const img = make("img", ""); img.src = e.photo; get("entries").append(img); }
+      get("entries").append(make("p", e.comment));
+    });
+  }
+ 
+  // ----- CAMERA -----
+  async function openCamera() {
+    stopCamera();
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    } catch (error) {
+      return alert("Camera could not open. Allow camera access, or choose a photo file.");
+    }
+    get("video").srcObject = stream;
+    get("video").hidden = get("snap").hidden = false;
+  }
+ 
+  function stopCamera() {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null;
+    get("video").hidden = get("snap").hidden = true;
+  }
+ 
+  function takePhoto() {
+    const v = get("video");
+    if (!v.videoWidth) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = v.videoWidth;
+    canvas.height = v.videoHeight;
+    canvas.getContext("2d").drawImage(v, 0, 0);
+    canvas.toBlob(blob => {
+      shot = blob;
+      get("photo").value = "";
+      get("preview").src = canvas.toDataURL("image/jpeg");
+      get("preview").hidden = false;
+      stopCamera();
+    }, "image/jpeg");
+  }
+ 
+  function clearShot() {
+    shot = null;
+    get("preview").hidden = true;
+    get("photo").value = "";
+  }
+ 
+  // choosing a file replaces the camera photo
+  get("photo").onchange = () => { shot = null; get("preview").hidden = true; };
+ 
+  // ----- SAVING -----
+  async function shrink(file) {   // makes the photo smaller
+    const img = await createImageBitmap(file);
+    const k = Math.min(1, 700 / Math.max(img.width, img.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = img.width * k;
+    canvas.height = img.height * k;
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.7);
+  }
+ 
+  async function saveEntry() {
+    const file = shot || get("photo").files[0];
+    const comment = get("comment").value.trim();
+    const date = get("date").value;
+    const folder = openName;
+    if (!date || (!file && !comment)) return alert("Choose a date and add a photo or comment.");
+    try {
+      const photo = file ? await shrink(file) : "";
+      const updated = [...entries, { folder, date, comment, photo }];
+      localStorage.setItem("entries", JSON.stringify(updated));
+      entries = updated;
+    } catch (error) {
+      return alert("Could not save. The photo type may not work, or storage is full.");
+    }
+    clearShot();
+    get("comment").value = "";
+    showFolders();
+    showEntries();
+  }
+ 
+  // ----- DAILY WORK UPDATE -----
+  function showToday() {
+    const key = dayKey(new Date());
+    const work = entries.filter(e => e.date === key);
+    get("todayTitle").textContent = "Today: " + work.length + " entries";
+    get("todayWork").innerHTML = "";
+    work.forEach(e => get("todayWork").append(make("p", e.folder + " - " + (e.comment || "photo"))));
+    if (!work.length) get("todayWork").append(make("p", "Nothing yet. Open a folder and add today's work."));
+  }
+ 
+  // ----- CALENDAR -----
+  function showCalendar() {
+    const now = new Date(), y = now.getFullYear(), m = now.getMonth();
+    get("monthName").textContent = now.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+    get("calendar").innerHTML = "";
+    ["Su","Mo","Tu","We","Th","Fr","Sa"].forEach(d => get("calendar").append(make("b", d)));
+    for (let i = 0; i < new Date(y, m, 1).getDay(); i++) get("calendar").append(make("span", ""));
+    for (let d = 1; d <= new Date(y, m + 1, 0).getDate(); d++) {
+      const key = dayKey(new Date(y, m, d));
+      const b = make("button", d);
+      if (entries.some(e => e.date === key)) b.className = "worked";
+      b.onclick = () => {
+        const work = entries.filter(e => e.date === key);
+        get("dayWork").innerHTML = "";
+        get("dayWork").append(make("h3", d + ": " + work.length + " entries"));
+        work.forEach(e => get("dayWork").append(make("p", e.folder + " - " + (e.comment || "photo"))));
+      };
+      get("calendar").append(b);
+    }
+  }
+ 
+  // ----- GRAPHS -----
+  function showAnalysis() {
+    get("folderGraph").innerHTML = "";
+    const counts = myList.map(n => entries.filter(e => e.folder === n).length);
+    const biggest = Math.max(1, ...counts);
+    myList.forEach((name, i) => {
+      const bar = make("div", "");
+      bar.className = "bar";
+      bar.style.width = (counts[i] / biggest * 100) + "%";
+      get("folderGraph").append(make("div", name + ": " + counts[i]), bar);
+    });
+ 
+    const days = [];
+    for (let i = 29; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      days.push({ key: dayKey(d), count: entries.filter(e => e.date === dayKey(d)).length });
+    }
+    const top = Math.max(1, ...days.map(d => d.count));
+    get("dayGraph").innerHTML = "";
+    days.forEach(d => {
+      const bar = make("div", "");
+      bar.style.height = (d.count / top * 100) + "%";
+      bar.title = d.key + ": " + d.count;
+      get("dayGraph").append(bar);
+    });
+    get("summary").textContent = "You worked on " + days.filter(d => d.count).length + " of the last 30 days.";
+    showCalendar();
+  }
+ 
+  // ----- REMINDERS -----
+  let reminders = JSON.parse(localStorage.getItem("reminders") || "[]");
+ 
+  function saveReminders() {
+    localStorage.setItem("reminders", JSON.stringify(reminders));
+    get("reminders").innerHTML = "";
+    reminders.forEach((r, i) => {
+      const done = make("button", "Done");
+      done.onclick = () => { reminders.splice(i, 1); saveReminders(); };
+      const due = new Date(r.time) <= new Date();
+      get("reminders").append(make("p", (due ? "⏰ DUE: " : "") + r.text + " (" + new Date(r.time).toLocaleString("en-IN") + ")"), done);
+    });
+  }
+ 
+  function addReminder() {
+    const text = get("remText").value.trim(), time = get("remTime").value;
+    if (!text || !time) return alert("Type the reminder and choose date and time.");
+    reminders.push({ text, time, alerted: false });
+    get("remText").value = "";
+    saveReminders();
+  }
+ 
+  // check every 20 seconds while the page is open
+  setInterval(() => {
+    const r = reminders.find(r => !r.alerted && new Date(r.time) <= new Date());
+    if (!r) return;
+    r.alerted = true;
+    saveReminders();
+    alert("Reminder: " + r.text);
+  }, 20000);
+ 
+  // ----- MENU -----
+  function showPage() {
+    const names = ["home", "folders", "calendar-page", "reminders-page", "graphs"];
+    const page = names.includes(location.hash.slice(1)) ? location.hash.slice(1) : "home";
+    names.forEach(n => get("page-" + n).hidden = n !== page);
+    document.querySelectorAll("nav a").forEach(a => a.classList.toggle("active", a.hash === "#" + page));
+    if (page !== "folders") stopCamera();
+  }
+  window.onhashchange = showPage;
+ 
+  showFolders();
+  saveReminders();
+  showPage();
+</script>
